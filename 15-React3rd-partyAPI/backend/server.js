@@ -1,4 +1,37 @@
-const sw = [
+const express = require("express");
+const mongoose = require("mongoose");
+const cors = require("cors");
+require("dotenv").config();
+
+const app = express();
+app.use(cors());
+app.use(express.json());
+
+// Conexión a MongoDB Atlas
+mongoose
+  .connect(process.env.MONGO_URI)
+  .then(() => console.log("✅ Conectado a MongoDB Atlas"))
+  .catch((err) => console.error("❌ Error conectando a MongoDB:", err));
+
+// Esquema para guardar comentarios en MongoDB
+const commentSchema = new mongoose.Schema({
+  episode: { type: String, required: true },
+  name: { type: String, required: true },
+  comment: { type: String, required: true },
+  createdAt: { type: Date, default: Date.now },
+});
+const Comment = mongoose.model("Comment", commentSchema);
+
+// Esquema para guardar likes y dislikes en MongoDB
+const voteSchema = new mongoose.Schema({
+  episode: { type: String, required: true, unique: true },
+  likes: { type: Number, default: 0 },
+  dislikes: { type: Number, default: 0 },
+});
+const Vote = mongoose.model("Vote", voteSchema);
+
+// Datos de las películas servidos desde el Backend
+const movies = [
   {
     episode: "1",
     title: "The phantom menace",
@@ -19,7 +52,7 @@ const sw = [
     best_character: {
       name: "Obi-wan Kenobi",
       affiliation: "Jedi",
-      image: "Obi-wan_Kenobi.png",
+      image: "Obi-wan_Kenobi.jpg",
       bio: "Obi-Wan Kenobi was a legendary Force-sensitive human male Jedi Master who served on the Jedi High Council during the final years of the Republic Era. As a Jedi General, Kenobi served in the Grand Army of the Republic that fought against the Separatist Droid Army during the Clone Wars. Kenobi, however, was forced into exile as a result of the Great Jedi Purge. As a mentor, Kenobi was responsible for training two members of the Skywalker family, Anakin and Luke Skywalker, both of whom served in turn as his Padawan in the ways of the Force.",
     },
   },
@@ -73,4 +106,83 @@ const sw = [
   },
 ];
 
-export default sw;
+// RUTAS DE LA API
+
+// 1. Obtener todas las películas junto con sus votos
+app.get("/api/movies", async (req, res) => {
+  try {
+    const votes = await Vote.find();
+    const moviesWithVotes = movies.map((m) => {
+      const found = votes.find((v) => v.episode === m.episode);
+      return {
+        ...m,
+        likes: found ? found.likes : 0,
+        dislikes: found ? found.dislikes : 0,
+      };
+    });
+    res.json(moviesWithVotes);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// 2. Obtener una película específica por episodio
+app.get("/api/movies/:episode", async (req, res) => {
+  const movie = movies.find((m) => m.episode === req.params.episode);
+  if (!movie) return res.status(404).json({ error: "Movie not found" });
+  res.json(movie);
+});
+
+// 3. Registrar un like o dislike en MongoDB
+app.post("/api/movies/:episode/vote", async (req, res) => {
+  const { type } = req.body; // "like" o "dislike"
+  const incField = type === "like" ? { likes: 1 } : { dislikes: 1 };
+
+  try {
+    const updated = await Vote.findOneAndUpdate(
+      { episode: req.params.episode },
+      { $inc: incField },
+      { new: true, upsert: true }
+    );
+    res.json(updated);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// 4. Obtener los comentarios guardados en MongoDB de una película
+app.get("/api/movies/:episode/comments", async (req, res) => {
+  try {
+    const comments = await Comment.find({ episode: req.params.episode }).sort({
+      createdAt: 1,
+    });
+    res.json(comments);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// 5. Guardar un nuevo comentario en MongoDB
+app.post("/api/movies/:episode/comments", async (req, res) => {
+  const { name, comment } = req.body;
+  if (!name || !comment) {
+    return res.status(400).json({ error: "Name and comment are required" });
+  }
+
+  try {
+    const newComment = new Comment({
+      episode: req.params.episode,
+      name,
+      comment,
+    });
+    await newComment.save();
+    res.status(201).json(newComment);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+const PORT = process.env.PORT || 5000;
+app.listen(PORT, "0.0.0.0", () => {
+  console.log(`🚀 Servidor Backend corriendo en puerto ${PORT}`);
+});
